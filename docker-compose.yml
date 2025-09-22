@@ -1,0 +1,175 @@
+services:
+  kafka:
+    image: confluentinc/cp-kafka:7.8.0
+    hostname: kafka
+    container_name: kafka
+    ports:
+      - "9092:9092"
+      - "9093:9093"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_BROKER_ID: 1
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka:9093'
+      KAFKA_LISTENERS: 'PLAINTEXT://kafka:9092,CONTROLLER://kafka:9093'
+      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://kafka:9092'
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'PLAINTEXT'
+      CLUSTER_ID: 'EmptNWtoR4GGWx-BH6nGLQ'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
+      KAFKA_MIN_INSYNC_REPLICAS: 1
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    # healthcheck:
+    #   test: ["CMD", "kafka-topics.sh", "--bootstrap-server=localhost:9092", "--list"]
+    #   interval: 10s
+    #   timeout: 5s
+    #   retries: 5
+    #   start_period: 20s
+
+  postgres-orders:
+    image: postgres:15
+    container_name: postgres-orders
+    environment:
+      POSTGRES_USER: ${ORDERS_DB_USER}
+      POSTGRES_PASSWORD: ${ORDERS_DB_PASSWORD}
+      POSTGRES_DB: orders_db
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orderuser -d orders_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    command: [
+      "postgres",
+      "-c", "wal_level=logical",
+      "-c", "max_replication_slots=10",
+      "-c", "max_wal_senders=10",
+      "-c", "max_connections=500",
+    ]
+    volumes:
+    - ./infrastructure/db/orders:/docker-entrypoint-initdb.d
+
+  postgres-payments:
+    image: postgres:15
+    container_name: postgres-payments
+    environment:
+      POSTGRES_USER: ${PAYMENTS_DB_USER}
+      POSTGRES_PASSWORD: ${PAYMENTS_DB_PASSWORD}
+      POSTGRES_DB: payments_db
+      PGPORT: 5433
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "5433:5433"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paymentuser -d payments_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    command: [
+      "postgres",
+      "-c", "wal_level=logical",
+      "-c", "max_replication_slots=10",
+      "-c", "max_wal_senders=10"
+    ]
+    volumes:
+    - ./infrastructure/db/payments:/docker-entrypoint-initdb.d
+
+  connect:
+    image: debezium/connect:3.0.0.Final
+    container_name: connect
+    ports:
+      - "8083:8083"
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: "1"
+      CONFIG_STORAGE_TOPIC: "connect-configs"
+      OFFSET_STORAGE_TOPIC: "connect-offsets"
+      STATUS_STORAGE_TOPIC: "connect-status"
+      KEY_CONVERTER: "org.apache.kafka.connect.json.JsonConverter"
+      VALUE_CONVERTER: "org.apache.kafka.connect.json.JsonConverter"
+      VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+      KEY_CONVERTER_SCHEMAS_ENABLE: "false"
+    depends_on:
+      - kafka
+      - postgres-orders
+      - postgres-payments
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_ZOOKEEPER: ""
+    depends_on:
+      - kafka
+
+  order-service:
+    build: ./order-service
+    #container_name: order-service
+    ports:
+      - "8082"
+      #- "8082:8082"
+    environment:
+      SPRING_DATASOURCE_URL: ${ORDERS_DB_JDBC_URL}
+      SPRING_DATASOURCE_USERNAME: ${ORDERS_DB_USER}
+      SPRING_DATASOURCE_PASSWORD: ${ORDERS_DB_PASSWORD}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    depends_on:
+      - postgres-orders
+      - kafka
+
+  payment-service:
+    build: ./payment-service
+    #container_name: payment-service
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_DATASOURCE_URL: ${PAYMENTS_DB_JDBC_URL}
+      SPRING_DATASOURCE_USERNAME: ${PAYMENTS_DB_USER}
+      SPRING_DATASOURCE_PASSWORD: ${PAYMENTS_DB_PASSWORD}
+    depends_on:
+      - kafka
+      - postgres-payments
+
+  init-kafka-connect:
+    image: curlimages/curl:8.5.0
+    depends_on:
+      - kafka
+      - connect
+    entrypoint: >
+      sh -c '
+      echo "Waiting for Kafka Connect REST API...";
+      until [ "$(curl -s -o /dev/null -w "%{http_code}" http://connect:8083/connectors)" -eq 200 ]; do
+        echo "Connect not ready yet...";
+        sleep 3;
+      done;
+
+      echo "Kafka Connect api is ready. Creating connectors..."
+
+      sh /scripts/orders/register-connector.sh && sh /scripts/payments/register-connector.sh
+
+      '
+    volumes:
+      - ./infrastructure/connectors:/connectors
+      - ./infrastructure/scripts:/scripts
+
+  nginx:
+    image: nginx:stable-alpine
+    container_name: nginx-lb
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+    - order-service
+
+volumes:
+  kafka-data:

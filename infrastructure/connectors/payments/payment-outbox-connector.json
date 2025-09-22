@@ -1,0 +1,30 @@
+{
+  "name": "payment-outbox-connector",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "tasks.max": "1",
+    "database.hostname": "postgres-payments",
+    "database.port": "5433",
+    "database.user": "paymentuser",
+    "database.password": "paymentpass",
+    "database.dbname": "payments_db",
+    "database.server.name": "payment-db-server",
+    "plugin.name": "pgoutput",
+    "slot.name": "debezium_slot_payment",
+    "publication.name": "debezium_pub_payments",
+    "table.include.list": "public.outbox_event",
+    "tombstones.on.delete": "false",
+    "transforms": "outbox",
+    "transforms.outbox.type": "io.debezium.transforms.outbox.EventRouter",
+    "transforms.outbox.event.key": "aggregateid",
+    "transforms.outbox.event.id": "id",
+    "transforms.outbox.event.type": "eventtype",
+    "transforms.outbox.event.timestamp": "created_at",
+    "transforms.outbox.event.payload": "payload",
+    "transforms.outbox.event.aggregate.type": "aggregatetype",
+    "transforms.outbox.route.by.field": "eventtype",
+    "transforms.outbox.route.topic.replacement": "${routedByValue}",
+    "topic.prefix": "payment",
+    "transforms.outbox.route.key.field": "aggregateid"
+  }
+}

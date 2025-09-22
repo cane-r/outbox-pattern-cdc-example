@@ -1,0 +1,30 @@
+{
+  "name": "order-outbox-connector",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "tasks.max": "1",
+    "database.hostname": "postgres-orders",
+    "database.port": "5432",
+    "database.user": "orderuser",
+    "database.password": "orderpass",
+    "database.dbname": "orders_db",
+    "database.server.name": "order-db-server",
+    "plugin.name": "pgoutput",
+    "slot.name": "debezium_slot_order",
+    "publication.name": "debezium_pub_orders",
+    "table.include.list": "public.outbox_event",
+    "tombstones.on.delete": "false",
+    "transforms": "outbox",
+    "transforms.outbox.type": "io.debezium.transforms.outbox.EventRouter",
+    "transforms.outbox.event.key": "aggregateid",
+    "transforms.outbox.event.id": "id",
+    "transforms.outbox.event.type": "eventtype",
+    "transforms.outbox.event.timestamp": "created_at",
+    "transforms.outbox.event.payload": "payload",
+    "transforms.outbox.event.aggregate.type": "aggregatetype",
+    "transforms.outbox.route.by.field": "eventtype",
+    "transforms.outbox.route.topic.replacement": "${routedByValue}",
+    "topic.prefix": "order",
+    "transforms.outbox.route.key.field": "aggregateid"
+  }
+}
